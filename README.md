@@ -15,6 +15,7 @@ Every tab is a plain `.txt` file in a folder you choose.
 - Resizable window, small / big preset, pin to keep it open
 - Zoom the text, size is remembered
 - Optional launch at login
+- 100% local: all data stays on your Mac
 
 ## Requirements
 
@@ -53,6 +54,10 @@ Click the `</>` icon in the menu bar to open or hide the window. Right-click the
 | Hide window | `✕` at the top right |
 
 The gear menu has: launch at login, open text file, reopen closed note, choose storage folder, show folder in Finder, reload folder and quit.
+
+## Privacy: your data stays on your Mac
+
+Devly keeps everything local. Your notes are plain text files in a folder on your own computer. There is no account, no cloud service, no analytics and no network access, so nothing you write ever leaves your Mac. If you want syncing or backup, that is up to you: point the notes folder at iCloud Drive, Dropbox or a Git repo.
 
 ## Where notes are stored
 
