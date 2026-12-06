@@ -1,0 +1,73 @@
+# Devly
+
+A tiny dark, code-editor-style notes app that lives in your macOS menu bar.
+Every tab is a plain `.txt` file in a folder you choose.
+
+<p align="center"><img src="AppIcon.png" width="128" alt="Devly icon"></p>
+
+## Features
+
+- Menu bar window with tabs, auto-save and native undo / redo
+- One `.txt` file per tab, so notes are easy to sync and back up
+- Double-click a tab to rename it, drag a tab to reorder it
+- Open any outside text file (a copy is added to your notes folder)
+- Close a tab without deleting its file, then reopen it from the menu
+- Resizable window, small / big preset, pin to keep it open
+- Zoom the text, size is remembered
+- Optional launch at login
+
+## Requirements
+
+- macOS 13 or later
+- Xcode Command Line Tools: `xcode-select --install`
+
+## Build
+
+```bash
+git clone https://github.com/<your-username>/devly.git
+cd devly
+chmod +x build.sh
+./build.sh
+mv Devly.app /Applications
+open /Applications/Devly.app
+```
+
+The app is ad-hoc signed. If macOS blocks the first launch, right-click `Devly.app` and choose **Open**.
+
+## Usage
+
+Click the `</>` icon in the menu bar to open or hide the window. Right-click the icon to quit.
+
+| Action | How |
+| --- | --- |
+| New note | `+` button or `⌘T` |
+| Rename tab | Double-click the tab |
+| Reorder tabs | Drag a tab |
+| Jump to any note | List button next to `+` |
+| Close tab | `✕` on the tab or `⌘W` |
+| Delete note for good | Right-click tab, then **Delete Note…** |
+| Undo / redo | `⌘Z` / `⇧⌘Z` |
+| Zoom text | `⌘+` / `⌘-` / `⌘0` |
+| Keep window open | Pin button |
+| Small / big window | Arrow button, or drag the window edges |
+| Hide window | `✕` at the top right |
+
+The gear menu has: launch at login, open text file, reopen closed note, choose storage folder, show folder in Finder, reload folder and quit.
+
+## Where notes are stored
+
+Default folder: `~/Documents/devly-notes`
+
+- Each tab is `<tab name>.txt`.
+- Tab order and closed tabs are kept in a hidden `.stickybar-order.json` in the same folder.
+- Change the folder from the gear menu. If the new folder already has `.txt` files, they open as tabs.
+- After a reinstall, pick the same folder again and everything comes back.
+- Closing an empty note moves its file to the Trash. Other closed notes stay in the folder.
+
+## Project files
+
+| File | Purpose |
+| --- | --- |
+| `main.swift` | The whole app (SwiftUI + AppKit) |
+| `build.sh` | Compiles with `swiftc` and creates `Devly.app` |
+| `AppIcon.icns` / `AppIcon.png` | App icon |
