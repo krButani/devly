@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import ServiceManagement
-import UniformTypeIdentifiers
 
 // MARK: - Theme (dark, code-editor look)
 
@@ -58,11 +57,12 @@ final class NotesModel: ObservableObject {
     @Published var fontSize: CGFloat = NotesModel.loadFontSize()
     @Published var isBig: Bool = (UserDefaults.standard.object(forKey: "bigSize") as? Bool) ?? true
     var onSizeChange: (() -> Void)?
-    @Published var pinned: Bool = (UserDefaults.standard.object(forKey: "pinned") as? Bool) ?? true
-    var onPinChange: (() -> Void)?
     var onHide: (() -> Void)?
 
-    var draggingID: UUID?            // tab currently being dragged
+    @Published var draggingID: UUID?            // tab currently being dragged
+    @Published var dragTranslation: CGFloat = 0
+    @Published var dragCompensation: CGFloat = 0
+    var tabGlobalFrames: [UUID: CGRect] = [:]
     private var dirty = Set<UUID>()
     private var saveWork: DispatchWorkItem?
     private let orderName = ".stickybar-order.json"
@@ -88,12 +88,6 @@ final class NotesModel: ObservableObject {
             folder = newDir
         }
         load()
-    }
-
-    func togglePin() {
-        pinned.toggle()
-        UserDefaults.standard.set(pinned, forKey: "pinned")     // remembered
-        onPinChange?()
     }
 
     func toggleSize() {
@@ -158,8 +152,15 @@ final class NotesModel: ObservableObject {
         if !dirty.isEmpty { scheduleSave() }
     }
 
+    func resetDrag() {
+        draggingID = nil
+        dragTranslation = 0
+        dragCompensation = 0
+    }
+
     /// Re-read the folder (picks up edits / new .txt files made outside the app).
     func reload() {
+        resetDrag()
         saveNow()
         load()
     }
@@ -269,6 +270,7 @@ final class NotesModel: ObservableObject {
         } else {
             closedNames.append(notes[i].name)
         }
+        resetDrag()
         notes.remove(at: i)
         dirty.remove(id)
         if notes.isEmpty {
@@ -304,6 +306,7 @@ final class NotesModel: ObservableObject {
         guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
         saveNow()
         try? fm.trashItem(at: fileURL(notes[i].name), resultingItemURL: nil)
+        resetDrag()
         notes.remove(at: i)
         dirty.remove(id)
         if notes.isEmpty {
@@ -526,26 +529,153 @@ struct RenameField: NSViewRepresentable {
 
 // MARK: - Drag to reorder tabs
 
-struct TabDropDelegate: DropDelegate {
-    let target: UUID
-    let model: NotesModel
+private struct TabFrameKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { $1 })
+    }
+}
 
-    func dropEntered(info: DropInfo) {
-        guard let from = model.draggingID, from != target,
-              let fi = model.notes.firstIndex(where: { $0.id == from }),
-              let ti = model.notes.firstIndex(where: { $0.id == target }) else { return }
-        withAnimation(.easeInOut(duration: 0.15)) {
-            model.notes.move(fromOffsets: IndexSet(integer: fi), toOffset: ti > fi ? ti + 1 : ti)
+final class TabMouseView: NSView {
+    var isRenaming = false
+    var onSelect: (() -> Void)?
+    var onRename: (() -> Void)?
+    var onClose: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var onDragChanged: ((CGFloat) -> Void)?
+    var onDragEnded: (() -> Void)?
+
+    private var dragStartScreenX: CGFloat = 0
+    private var didDrag = false
+    private var clickCount = 1
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if isRenaming { return nil }
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if local.x >= bounds.width - 27 && local.x <= bounds.width - 8 {
+            return nil // let the SwiftUI close button handle clicks
         }
-        model.scheduleSave()          // order is remembered in the folder
+        return self
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    override func mouseDown(with event: NSEvent) {
+        dragStartScreenX = NSEvent.mouseLocation.x
+        didDrag = false
+        clickCount = event.clickCount
+    }
 
-    func performDrop(info: DropInfo) -> Bool {
-        model.draggingID = nil
-        model.scheduleSave()
-        return true
+    override func mouseDragged(with event: NSEvent) {
+        let dx = NSEvent.mouseLocation.x - dragStartScreenX
+        if !didDrag && abs(dx) >= 4 {
+            didDrag = true
+        }
+        if didDrag {
+            onDragChanged?(dx)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if didDrag {
+            onDragEnded?()
+        } else if clickCount >= 2 {
+            onRename?()
+        } else {
+            onSelect?()
+        }
+        didDrag = false
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = NSMenu()
+        let rename = NSMenuItem(title: "Rename", action: #selector(doRename), keyEquivalent: "")
+        rename.target = self
+        let close = NSMenuItem(title: "Close Tab", action: #selector(doClose), keyEquivalent: "")
+        close.target = self
+        let del = NSMenuItem(title: "Delete Note…", action: #selector(doDelete), keyEquivalent: "")
+        del.target = self
+        m.addItem(rename)
+        m.addItem(close)
+        m.addItem(.separator())
+        m.addItem(del)
+        return m
+    }
+
+    @objc private func doRename() { onRename?() }
+    @objc private func doClose() { onClose?() }
+    @objc private func doDelete() { onDelete?() }
+}
+
+struct TabCatcher: NSViewRepresentable {
+    let isRenaming: Bool
+    let onSelect: () -> Void
+    let onRename: () -> Void
+    let onClose: () -> Void
+    let onDelete: () -> Void
+    let onDragChanged: (CGFloat) -> Void
+    let onDragEnded: () -> Void
+
+    func makeNSView(context: Context) -> TabMouseView {
+        let v = TabMouseView()
+        updateNSView(v, context: context)
+        return v
+    }
+
+    func updateNSView(_ v: TabMouseView, context: Context) {
+        v.isRenaming = isRenaming
+        v.onSelect = onSelect
+        v.onRename = onRename
+        v.onClose = onClose
+        v.onDelete = onDelete
+        v.onDragChanged = onDragChanged
+        v.onDragEnded = onDragEnded
+    }
+}
+
+final class WindowDragNSView: NSView {
+    var grabCursor = false
+    var occupiedWidth: (() -> CGFloat)?
+
+    override func resetCursorRects() {
+        if grabCursor {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if let occupied = occupiedWidth?(), local.x < occupied {
+            return nil
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        (window as? ResizablePanel)?.dragWindow(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
+}
+
+struct WindowDragArea: NSViewRepresentable {
+    var grabCursor = false
+    var occupiedWidth: (() -> CGFloat)?
+
+    func makeNSView(context: Context) -> WindowDragNSView {
+        let v = WindowDragNSView()
+        updateNSView(v, context: context)
+        return v
+    }
+
+    func updateNSView(_ v: WindowDragNSView, context: Context) {
+        v.grabCursor = grabCursor
+        v.occupiedWidth = occupiedWidth
+        v.window?.invalidateCursorRects(for: v)
     }
 }
 
@@ -557,6 +687,7 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                dragGrip
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 1) {
@@ -564,9 +695,14 @@ struct ContentView: View {
                                 tab(note)
                             }
                         }
+                        .coordinateSpace(name: "tabStrip")
+                        .onPreferenceChange(TabFrameKey.self) { model.tabGlobalFrames = $0 }
                     }
+                    .overlay(WindowDragArea(occupiedWidth: { totalTabsWidth }))
                     .onChange(of: model.selected) { id in
-                        if let id = id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                        if let id = id, model.draggingID == nil {
+                            withAnimation { proxy.scrollTo(id, anchor: .center) }
+                        }
                     }
                 }
                 notesListMenu
@@ -579,15 +715,6 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut("t", modifiers: .command)
                 .help("New note (⌘T)")
-
-                Button { model.togglePin() } label: {
-                    Image(systemName: model.pinned ? "pin.fill" : "pin")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(model.pinned ? Theme.tabTextActive : Theme.tabText)
-                        .frame(width: 28, height: 30)
-                }
-                .buttonStyle(.plain)
-                .help(model.pinned ? "Pinned: stays open until you click the menu bar icon" : "Pin open")
 
                 Button { model.toggleSize() } label: {
                     Image(systemName: model.isBig
@@ -637,6 +764,22 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
+    }
+
+    var dragGrip: some View {
+        VStack(spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { _ in
+                HStack(spacing: 2.5) {
+                    Circle().frame(width: 2.5, height: 2.5)
+                    Circle().frame(width: 2.5, height: 2.5)
+                }
+            }
+        }
+        .foregroundColor(Theme.tabText)
+        .frame(width: 24, height: 30)
+        .contentShape(Rectangle())
+        .overlay(WindowDragArea(grabCursor: true))
+        .help("Drag window")
     }
 
     /// Dropdown with every note, so you can jump to any tab even with 20+ notes.
@@ -726,6 +869,7 @@ struct ContentView: View {
     @ViewBuilder
     func tab(_ note: Note) -> some View {
         let isSel = note.id == model.selected
+        let isDragging = model.draggingID == note.id
         HStack(spacing: 6) {
             Image(systemName: "doc.text")
                 .font(.system(size: 10))
@@ -752,50 +896,147 @@ struct ContentView: View {
                 .help("Close tab (⌘W)")
             }
         }
-        .foregroundColor(isSel ? Theme.tabTextActive : Theme.tabText)
+        .foregroundColor(isSel || isDragging ? Theme.tabTextActive : Theme.tabText)
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(isSel ? Theme.bg : Theme.tabBar)
+        .background(isSel || isDragging ? Theme.bg : Theme.tabBar)
         .overlay(alignment: .top) {
-            if isSel { Theme.accent.frame(height: 2) }
+            if isSel || isDragging { Theme.accent.frame(height: 2) }
         }
+        .shadow(color: isDragging ? .black.opacity(0.45) : .clear, radius: 4, y: 2)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            model.select(note.id)
-            model.renamingID = note.id
-        }
-        .onTapGesture { model.select(note.id) }
-        .contextMenu {
-            Button("Rename") {
-                model.select(note.id)
-                model.renamingID = note.id
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: TabFrameKey.self, value: [note.id: geo.frame(in: .global)])
             }
-            Button("Close Tab") { model.closeTab(note.id) }
-            Divider()
-            Button("Delete Note…") { model.confirmDelete(note.id) }
+        )
+        .overlay(
+            TabCatcher(
+                isRenaming: model.renamingID == note.id,
+                onSelect: { model.select(note.id) },
+                onRename: {
+                    model.select(note.id)
+                    model.renamingID = note.id
+                },
+                onClose: { model.closeTab(note.id) },
+                onDelete: { model.confirmDelete(note.id) },
+                onDragChanged: { dx in handleTabDrag(note: note, translation: dx) },
+                onDragEnded: { endTabDrag() }
+            )
+        )
+        .offset(x: tabOffset(for: note.id))
+        .zIndex(isDragging ? 10 : 0)
+    }
+
+    private func logicalMinX(for index: Int) -> CGFloat {
+        var x: CGFloat = 0
+        for i in 0..<index {
+            x += (model.tabGlobalFrames[model.notes[i].id]?.width ?? 80) + 1
         }
-        .onDrag {
+        return x
+    }
+
+    private var totalTabsWidth: CGFloat {
+        guard !model.notes.isEmpty else { return 0 }
+        var total: CGFloat = 0
+        for (i, n) in model.notes.enumerated() {
+            total += model.tabGlobalFrames[n.id]?.width ?? 80
+            if i > 0 { total += 1 }
+        }
+        return total
+    }
+
+    private func tabOffset(for id: UUID) -> CGFloat {
+        guard model.draggingID == id,
+              let fi = model.notes.firstIndex(where: { $0.id == id }) else { return 0 }
+        let w = model.tabGlobalFrames[id]?.width ?? 80
+        let minX = logicalMinX(for: fi)
+        let raw = model.dragTranslation + model.dragCompensation
+        let minAllowed = -minX
+        let maxAllowed = max(0, totalTabsWidth - w) - minX
+        return min(max(raw, minAllowed), maxAllowed)
+    }
+
+    private func handleTabDrag(note: Note, translation: CGFloat) {
+        guard model.renamingID != note.id else { return }
+        if model.draggingID != note.id {
             model.draggingID = note.id
-            return NSItemProvider(item: Data(note.id.uuidString.utf8) as NSData,
-                                  typeIdentifier: UTType.data.identifier)
+            model.dragCompensation = 0
         }
-        .onDrop(of: [UTType.data], delegate: TabDropDelegate(target: note.id, model: model))
+        model.dragTranslation = translation
+
+        guard var fi = model.notes.firstIndex(where: { $0.id == note.id }) else { return }
+        let w = model.tabGlobalFrames[note.id]?.width ?? 80
+        var curMinX = logicalMinX(for: fi)
+
+        while fi + 1 < model.notes.count {
+            let next = model.notes[fi + 1]
+            let nextW = model.tabGlobalFrames[next.id]?.width ?? 80
+            let nextMidX = curMinX + w + 1 + nextW / 2
+            let visualMaxX = curMinX + model.dragTranslation + model.dragCompensation + w
+            if visualMaxX > nextMidX {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    model.notes.move(fromOffsets: IndexSet(integer: fi), toOffset: fi + 2)
+                    model.dragCompensation -= (nextW + 1)
+                }
+                curMinX += (nextW + 1)
+                fi += 1
+            } else {
+                break
+            }
+        }
+
+        while fi - 1 >= 0 {
+            let prev = model.notes[fi - 1]
+            let prevW = model.tabGlobalFrames[prev.id]?.width ?? 80
+            let prevMidX = curMinX - 1 - prevW / 2
+            let visualMinX = curMinX + model.dragTranslation + model.dragCompensation
+            if visualMinX < prevMidX {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    model.notes.move(fromOffsets: IndexSet(integer: fi), toOffset: fi - 1)
+                    model.dragCompensation += (prevW + 1)
+                }
+                curMinX -= (prevW + 1)
+                fi -= 1
+            } else {
+                break
+            }
+        }
+    }
+
+    private func endTabDrag() {
+        guard model.draggingID != nil else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            model.resetDrag()
+        }
+        model.saveNow()
     }
 }
 
 // MARK: - App
 
-/// Floating, edge-resizable window that opens under the menu bar icon.
+/// Normal-level, edge-resizable window that opens at the right side of the screen.
 final class ResizablePanel: NSPanel {
+    private var allowMove = false
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    override var isMovable: Bool {
+        get { allowMove }
+        set {}
+    }
+
+    func dragWindow(with event: NSEvent) {
+        allowMove = true
+        performDrag(with: event)
+        allowMove = false
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem!
     var panel: ResizablePanel!
     let model = NotesModel()
-    var outsideMonitor: Any?
 
     var isShown: Bool { panel?.isVisible ?? false }
 
@@ -851,11 +1092,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.appearance = NSAppearance(named: .darkAqua)
         p.backgroundColor = Theme.nsBg
         p.hasShadow = true
-        p.level = .floating
+        p.level = .normal
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.minSize = NSSize(width: 320, height: 240)
+        p.isMovable = false
+        p.isMovableByWindowBackground = false
         p.delegate = self
         p.contentView = NSHostingView(rootView: ContentView(model: model))
         panel = p
@@ -870,15 +1113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             f.size = self.presetSize()
             f.origin.y = top - f.height
             let vf = self.screenFrame
-            f.origin.x = max(vf.minX + 8, min(f.origin.x, vf.maxX - f.width - 8))
+            f.origin.x = max(vf.minX + 8, vf.maxX - f.width - 8)
             self.panel.setFrame(f, display: true, animate: true)
-        }
-
-        // when not pinned: hide if the user switches to another app
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            guard let self = self, !self.model.pinned else { return }
-            self.hidePanel()
         }
     }
 
@@ -908,7 +1144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func quitApp() { NSApp.terminate(nil) }
 
     func toggle() {
-        if isShown { hidePanel() } else { showPanel() }
+        if isShown {
+            if NSApp.isActive && panel.isKeyWindow {
+                hidePanel()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+                panel.makeKeyAndOrderFront(nil)
+            }
+        } else {
+            showPanel()
+        }
     }
 
     func showPanel() {
@@ -918,23 +1163,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let vf = screenFrame
         var f = panel.frame
         let bf = bw.frame
-        f.origin.x = max(vf.minX + 8, min(bf.midX - f.width / 2, vf.maxX - f.width - 8))
+        f.origin.x = max(vf.minX + 8, vf.maxX - f.width - 8)
         f.origin.y = min(bf.minY, vf.maxY) - f.height - 6
         panel.setFrame(f, display: true)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-
-        // when not pinned: hide on clicks anywhere outside
-        if let m = outsideMonitor { NSEvent.removeMonitor(m) }
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            guard let self = self, !self.model.pinned else { return }
-            self.hidePanel()
-        }
     }
 
     func hidePanel() {
-        if let m = outsideMonitor { NSEvent.removeMonitor(m); outsideMonitor = nil }
+        model.resetDrag()
         panel.orderOut(nil)
         model.saveNow()
     }

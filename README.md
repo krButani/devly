@@ -12,15 +12,21 @@ Every tab is a plain `.txt` file in a folder you choose.
 - Double-click a tab to rename it, drag a tab to reorder it
 - Open any outside text file (a copy is added to your notes folder)
 - Close a tab without deleting its file, then reopen it from the menu
-- Resizable window, small / big preset, pin to keep it open
+- Resizable window and small / big preset
 - Zoom the text, size is remembered
 - Optional launch at login
 - 100% local: all data stays on your Mac
 
-## Requirements
+## System Requirements
 
-- macOS 13 or later
-- Xcode Command Line Tools: `xcode-select --install`
+### To run
+- **OS**: macOS 13.0 (Ventura) or later
+- **Architecture**: Apple Silicon (`arm64`) or Intel (`x86_64`)
+- **Network**: Not required (works 100% offline)
+
+### To build from source
+- **Xcode Command Line Tools**: `xcode-select --install` (provides `swiftc` and `codesign`)
+- **Dependencies**: None (uses only built-in Apple frameworks: SwiftUI, AppKit, and ServiceManagement)
 
 ## Build
 
@@ -49,7 +55,6 @@ Click the `</>` icon in the menu bar to open or hide the window. Right-click the
 | Delete note for good | Right-click tab, then **Delete Note…** |
 | Undo / redo | `⌘Z` / `⇧⌘Z` |
 | Zoom text | `⌘+` / `⌘-` / `⌘0` |
-| Keep window open | Pin button |
 | Small / big window | Arrow button, or drag the window edges |
 | Hide window | `✕` at the top right |
 
@@ -76,3 +81,7 @@ Default folder: `~/Documents/devly-notes`
 | `main.swift` | The whole app (SwiftUI + AppKit) |
 | `build.sh` | Compiles with `swiftc` and creates `Devly.app` |
 | `AppIcon.icns` / `AppIcon.png` | App icon |
+
+## Discussions
+
+Have questions, ideas, or feedback? Join the conversation in [GitHub Discussions](https://github.com/krButani/devly/discussions).
