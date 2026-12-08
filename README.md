@@ -35,9 +35,25 @@ Download the latest universal macOS build (Apple Silicon & Intel) from [GitHub R
 - [Download `Devly-universal.dmg`](https://github.com/krButani/devly/releases/latest/download/Devly-universal.dmg) — open the disk image and drag `Devly.app` to **Applications**
 - [Download `Devly-universal.zip`](https://github.com/krButani/devly/releases/latest/download/Devly-universal.zip) — unzip and move `Devly.app` to `/Applications`
 
-The app is ad-hoc signed. If macOS blocks the first launch, right-click `Devly.app` and choose **Open**.
+### First launch (macOS Gatekeeper warning)
+
+Because `Devly.app` is ad-hoc signed (not notarized with a paid Apple Developer ID), macOS shows a warning such as *"Apple could not verify 'Devly.app' is free of malware"* when opening a downloaded copy for the first time.
+
+To allow it:
+
+1. Move `Devly.app` to `/Applications` and try opening it once, then click **Done** (not **Move to Trash**).
+2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to the `Devly.app` notice.
+
+Or run this in Terminal after moving `Devly.app` to `/Applications`:
+
+```bash
+xattr -cr /Applications/Devly.app
+open /Applications/Devly.app
+```
 
 ## Build
+
+Building from source on your Mac avoids the download quarantine warning:
 
 ```bash
 git clone https://github.com/krButani/devly.git
