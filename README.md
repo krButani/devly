@@ -28,18 +28,25 @@ Every tab is a plain `.txt` file in a folder you choose.
 - **Xcode Command Line Tools**: `xcode-select --install` (provides `swiftc` and `codesign`)
 - **Dependencies**: None (uses only built-in Apple frameworks: SwiftUI, AppKit, and ServiceManagement)
 
+## Download
+
+Download the latest universal macOS build (Apple Silicon & Intel) from [GitHub Releases](https://github.com/krButani/devly/releases):
+
+- [Download `Devly-universal.dmg`](https://github.com/krButani/devly/releases/latest/download/Devly-universal.dmg) — open the disk image and drag `Devly.app` to **Applications**
+- [Download `Devly-universal.zip`](https://github.com/krButani/devly/releases/latest/download/Devly-universal.zip) — unzip and move `Devly.app` to `/Applications`
+
+The app is ad-hoc signed. If macOS blocks the first launch, right-click `Devly.app` and choose **Open**.
+
 ## Build
 
 ```bash
-git clone https://github.com/<your-username>/devly.git
+git clone https://github.com/krButani/devly.git
 cd devly
 chmod +x build.sh
 ./build.sh
 mv Devly.app /Applications
 open /Applications/Devly.app
 ```
-
-The app is ad-hoc signed. If macOS blocks the first launch, right-click `Devly.app` and choose **Open**.
 
 ## Usage
 
